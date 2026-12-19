@@ -13,7 +13,7 @@ st.set_page_config(
 st.title("🚀 DURJOY AI TRADING SYSTEM")
 st.caption("Multi-Agent Forex Trading Dashboard")
 
-# Trading pairs
+# Trading Pair
 pairs = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]
 
 col1, col2 = st.columns(2)
@@ -30,7 +30,7 @@ with col2:
 st.divider()
 
 # Market Data
-st.header("📊 Live Market Data")
+st.header("📊 Market Data")
 
 @st.cache_data(ttl=60)
 def load_data(pair, timeframe):
@@ -45,6 +45,7 @@ try:
     if data is not None and not data.empty:
 
         latest = data.iloc[-1]
+
         price = float(latest["Close"])
 
         c1, c2, c3 = st.columns(3)
@@ -53,8 +54,7 @@ try:
         c2.metric("High", f"{float(latest['High']):.5f}")
         c3.metric("Low", f"{float(latest['Low']):.5f}")
 
-        # Candlestick Chart
-        st.subheader(f"{pair} Chart")
+        st.subheader(f"{pair} Candlestick Chart")
 
         fig = go.Figure(data=[
             go.Candlestick(
@@ -62,26 +62,26 @@ try:
                 open=data["Open"],
                 high=data["High"],
                 low=data["Low"],
-                close=data["Close"],
-                name=pair
+                close=data["Close"]
             )
         ])
 
         fig.update_layout(
             height=500,
-            xaxis_title="Time",
-            yaxis_title="Price",
             xaxis_rangeslider_visible=False
         )
 
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(
+            fig,
+            use_container_width=True
+        )
 
-        st.success("Market data received successfully!")
+        st.success("Market Data Connected!")
 
     else:
         st.warning(
-            "Market data unavailable. "
-            "Please try another pair or timeframe."
+            "Market Data Unavailable. "
+            "Try another pair or timeframe."
         )
 
 except Exception as e:
@@ -104,17 +104,17 @@ agents = [
 ]
 
 for i in range(0, len(agents), 2):
-    a, b = st.columns(2)
+    col1, col2 = st.columns(2)
 
-    a.info(f"Agent {i+1}: {agents[i]} — Development Pending")
+    col1.info(f"Agent {i+1}: {agents[i]}")
 
     if i + 1 < len(agents):
-        b.info(f"Agent {i+2}: {agents[i+1]} — Development Pending")
+        col2.info(f"Agent {i+2}: {agents[i+1]}")
 
 st.divider()
 
 # Risk Calculator
-st.header("🛡️ Risk Management Calculator")
+st.header("🛡️ Risk Management")
 
 balance = st.number_input(
     "Account Balance ($)",
@@ -131,39 +131,46 @@ risk = st.number_input(
 
 risk_amount = balance * risk / 100
 
-st.metric("Maximum Planned Risk", f"${risk_amount:.2f}")
+st.metric(
+    "Planned Risk Amount",
+    f"${risk_amount:.2f}"
+)
 
 # Trade Planner
 st.header("🎯 Trade Planner")
 
-entry = st.number_input("Entry Price", min_value=0.0, value=0.0)
-stop_loss = st.number_input("Stop Loss", min_value=0.0, value=0.0)
-take_profit = st.number_input("Take Profit", min_value=0.0, value=0.0)
+entry = st.number_input("Entry Price", min_value=0.0)
+sl = st.number_input("Stop Loss", min_value=0.0)
+tp = st.number_input("Take Profit", min_value=0.0)
 
-if entry > 0 and stop_loss > 0 and take_profit > 0:
+if entry > 0 and sl > 0 and tp > 0:
 
-    sl_distance = abs(entry - stop_loss)
-    tp_distance = abs(take_profit - entry)
+    sl_distance = abs(entry - sl)
+    tp_distance = abs(tp - entry)
 
     if sl_distance > 0:
+
         rr = tp_distance / sl_distance
 
-        st.metric("Risk Reward Ratio", f"1:{rr:.2f}")
+        st.metric(
+            "Risk Reward Ratio",
+            f"1:{rr:.2f}"
+        )
 
         if rr >= 3:
-            st.success("Risk Reward target is 1:3 or better.")
+            st.success("RR Target Achieved")
         else:
-            st.warning("Risk Reward is below 1:3.")
+            st.warning("RR is below 1:3")
 
 st.divider()
 
 st.warning(
     "Educational system only. "
-    "The 8 agents are placeholders, not functioning AI agents yet. "
+    "AI agents are not fully operational yet. "
     "No automatic trades are executed."
 )
 
 st.caption(
-    "Market data is supplied by Yahoo Finance and may be delayed "
-    "or unavailable. It is not verified broker live data."
+    "Yahoo Finance data may be delayed or unavailable. "
+    "This is not verified broker live data."
 )
