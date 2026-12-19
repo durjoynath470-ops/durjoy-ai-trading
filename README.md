@@ -8,18 +8,29 @@ PAIRS = {
     "XAUUSD": "GC=F"
 }
 
-def get_market_data(pair, timeframe="15m"):
-    symbol = PAIRS.get(pair)
+TIMEFRAMES = {
+    "M5": "5m",
+    "M15": "15m",
+    "M30": "30m",
+    "H1": "60m",
+    "D1": "1d"
+}
 
-    if symbol is None:
+def get_market_data(pair, timeframe="M15"):
+
+    symbol = PAIRS.get(pair)
+    interval = TIMEFRAMES.get(timeframe, timeframe)
+
+    if not symbol:
         return None
 
     try:
         data = yf.download(
             symbol,
             period="5d",
-            interval=timeframe,
-            progress=False
+            interval=interval,
+            progress=False,
+            auto_adjust=False
         )
 
         if data.empty:
@@ -31,17 +42,5 @@ def get_market_data(pair, timeframe="15m"):
         return data.dropna()
 
     except Exception as e:
-        print("Data Error:", e)
+        print("ERROR:", e)
         return None
-
-
-def get_all_pairs():
-    results = {}
-
-    for pair in PAIRS:
-        data = get_market_data(pair)
-
-        if data is not None and not data.empty:
-            results[pair] = data
-
-    return results
