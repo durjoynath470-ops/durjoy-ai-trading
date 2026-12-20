@@ -637,4 +637,60 @@ fig.add_trace(
     go.Scatter(
         x=data.index,
         y=data["EMA20"],
-       
+        name="EMA 20",
+        mode="lines"
+    )
+)
+
+fig.add_trace(
+    go.Scatter(
+        x=data.index,
+        y=data["EMA50"],
+        name="EMA 50",
+        mode="lines"
+    )
+)
+
+fig.add_trace(
+    go.Scatter(
+        x=data.index,
+        y=data["EMA200"],
+        name="EMA 200",
+        mode="lines"
+    )
+)
+
+swing_high = data[data["SwingHigh"]]
+
+fig.add_trace(
+    go.Scatter(
+        x=swing_high.index,
+        y=swing_high["High"],
+        mode="markers",
+        name="Swing High",
+        marker=dict(symbol="triangle-down", size=9)
+    )
+)
+
+swing_low = data[data["SwingLow"]]
+
+fig.add_trace(
+    go.Scatter(
+        x=swing_low.index,
+        y=swing_low["Low"],
+        mode="markers",
+        name="Swing Low",
+        marker=dict(symbol="triangle-up", size=9)
+    )
+)
+
+fig.update_layout(
+    height=700,
+    xaxis_rangeslider_visible=False,
+    template="plotly_dark"
+)
+
+st.plotly_chart(
+    fig,
+    use_container_width=True
+)
