@@ -11,17 +11,18 @@ st.set_page_config(
 )
 
 st.title("🚀 DURJOY AI TRADING SYSTEM")
-st.caption("Technical Analysis Intelligence Engine V3.0")
+st.caption("ADVANCED SMART MONEY CONCEPTS ENGINE V4.0")
 
-# PAIR SELECTION
-st.header("📊 FOREX MARKET ANALYSIS")
+# =========================
+# MARKET SELECTION
+# =========================
 
 pairs = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]
 
 c1, c2 = st.columns(2)
 
 with c1:
-    pair = st.selectbox("Select Forex Pair", pairs)
+    pair = st.selectbox("Forex Pair", pairs)
 
 with c2:
     timeframe = st.selectbox(
@@ -33,7 +34,6 @@ with c2:
 def load_data(pair, timeframe):
     return get_market_data(pair, timeframe)
 
-
 if st.button("🔄 Refresh Market Data"):
     st.cache_data.clear()
 
@@ -41,209 +41,237 @@ try:
     data = load_data(pair, timeframe)
 
     if data is None or data.empty:
-        st.error("Market Data Unavailable")
+        st.error("Market data unavailable")
         st.stop()
 
 except Exception as e:
-    st.error(f"Market Data Error: {e}")
+    st.error(f"Data Error: {e}")
     st.stop()
 
+data = data.copy()
 
-# TECHNICAL INDICATORS
+# =========================
+# INDICATORS
+# =========================
 
-def calculate_indicators(df):
+data["EMA20"] = data["Close"].ewm(span=20).mean()
+data["EMA50"] = data["Close"].ewm(span=50).mean()
+data["EMA200"] = data["Close"].ewm(span=200).mean()
 
-    df = df.copy()
+delta = data["Close"].diff()
 
-    close = df["Close"]
+gain = delta.clip(lower=0)
+loss = -delta.clip(upper=0)
 
-    # EMA
-    df["EMA20"] = close.ewm(
-        span=20,
-        adjust=False
-    ).mean()
+avg_gain = gain.ewm(
+    alpha=1/14,
+    min_periods=14,
+    adjust=False
+).mean()
 
-    df["EMA50"] = close.ewm(
-        span=50,
-        adjust=False
-    ).mean()
+avg_loss = loss.ewm(
+    alpha=1/14,
+    min_periods=14,
+    adjust=False
+).mean()
 
-    df["EMA200"] = close.ewm(
-        span=200,
-        adjust=False
-    ).mean()
+rs = avg_gain / avg_loss.replace(0, float("nan"))
 
-    # RSI
-    delta = close.diff()
+data["RSI"] = 100 - (100 / (1 + rs))
 
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
+# =========================
+# SWING DETECTION
+# =========================
 
-    avg_gain = gain.ewm(
-        alpha=1/14,
-        min_periods=14,
-        adjust=False
-    ).mean()
+data["SwingHigh"] = False
+data["SwingLow"] = False
 
-    avg_loss = loss.ewm(
-        alpha=1/14,
-        min_periods=14,
-        adjust=False
-    ).mean()
+highs = data["High"].values
+lows = data["Low"].values
 
-    rs = avg_gain / avg_loss.replace(0, float("nan"))
+for i in range(2, len(data) - 2):
 
-    df["RSI"] = 100 - (100 / (1 + rs))
+    if (
+        highs[i] > max(highs[i-2:i])
+        and highs[i] > max(highs[i+1:i+3])
+    ):
+        data.iloc[
+            i, data.columns.get_loc("SwingHigh")
+        ] = True
 
-    # MACD
-    ema12 = close.ewm(
-        span=12,
-        adjust=False
-    ).mean()
+    if (
+        lows[i] < min(lows[i-2:i])
+        and lows[i] < min(lows[i+1:i+3])
+    ):
+        data.iloc[
+            i, data.columns.get_loc("SwingLow")
+        ] = True
 
-    ema26 = close.ewm(
-        span=26,
-        adjust=False
-    ).mean()
+# =========================
+# BOS AND CHOCH
+# =========================
 
-    df["MACD"] = ema12 - ema26
+data["BOS"] = ""
+data["CHOCH"] = ""
 
-    df["MACD_SIGNAL"] = df["MACD"].ewm(
-        span=9,
-        adjust=False
-    ).mean()
+last_high = None
+last_low = None
 
-    # SWING HIGH / LOW
-    df["SWING_HIGH"] = df["High"].shift(1).rolling(10).max()
-    df["SWING_LOW"] = df["Low"].shift(1).rolling(10).min()
+trend = "UNKNOWN"
 
-    # BOS
-    df["BULLISH_BOS"] = close > df["SWING_HIGH"]
-    df["BEARISH_BOS"] = close < df["SWING_LOW"]
+for i in range(len(data)):
 
-    # CHOCH (simplified)
-    previous_bullish = (
-        (df["EMA20"].shift(1) > df["EMA50"].shift(1))
-    )
+    row = data.iloc[i]
 
-    previous_bearish = (
-        (df["EMA20"].shift(1) < df["EMA50"].shift(1))
-    )
+    if row["SwingHigh"]:
+        last_high = row["High"]
 
-    current_bullish = df["EMA20"] > df["EMA50"]
-    current_bearish = df["EMA20"] < df["EMA50"]
+    if row["SwingLow"]:
+        last_low = row["Low"]
 
-    df["BULLISH_CHOCH"] = previous_bearish & current_bullish
-    df["BEARISH_CHOCH"] = previous_bullish & current_bearish
+    if last_high is not None:
 
-    return df
+        if row["Close"] > last_high:
 
+            if trend == "BEARISH":
+                data.iloc[
+                    i, data.columns.get_loc("CHOCH")
+                ] = "Bullish CHOCH"
 
-data = calculate_indicators(data)
+            else:
+                data.iloc[
+                    i, data.columns.get_loc("BOS")
+                ] = "Bullish BOS"
+
+            trend = "BULLISH"
+            last_high = None
+
+    if last_low is not None:
+
+        if row["Close"] < last_low:
+
+            if trend == "BULLISH":
+                data.iloc[
+                    i, data.columns.get_loc("CHOCH")
+                ] = "Bearish CHOCH"
+
+            else:
+                data.iloc[
+                    i, data.columns.get_loc("BOS")
+                ] = "Bearish BOS"
+
+            trend = "BEARISH"
+            last_low = None
+
+# =========================
+# LIQUIDITY SWEEP
+# =========================
+
+data["Liquidity"] = ""
+
+for i in range(1, len(data)):
+
+    previous_high = data["High"].iloc[i-1]
+    previous_low = data["Low"].iloc[i-1]
+
+    row = data.iloc[i]
+
+    if (
+        row["High"] > previous_high
+        and row["Close"] < previous_high
+    ):
+        data.iloc[
+            i, data.columns.get_loc("Liquidity")
+        ] = "Buy-side Sweep"
+
+    elif (
+        row["Low"] < previous_low
+        and row["Close"] > previous_low
+    ):
+        data.iloc[
+            i, data.columns.get_loc("Liquidity")
+        ] = "Sell-side Sweep"
+
+# =========================
+# FAIR VALUE GAP
+# =========================
+
+data["FVG"] = ""
+
+for i in range(2, len(data)):
+
+    # Bullish FVG
+    if data["Low"].iloc[i] > data["High"].iloc[i-2]:
+
+        data.iloc[
+            i, data.columns.get_loc("FVG")
+        ] = "Bullish FVG"
+
+    # Bearish FVG
+    elif data["High"].iloc[i] < data["Low"].iloc[i-2]:
+
+        data.iloc[
+            i, data.columns.get_loc("FVG")
+        ] = "Bearish FVG"
+
+# =========================
+# ORDER BLOCK
+# =========================
+
+data["OrderBlock"] = ""
+
+for i in range(2, len(data)):
+
+    bos = data["BOS"].iloc[i]
+    choch = data["CHOCH"].iloc[i]
+
+    direction = bos or choch
+
+    if direction == "Bullish BOS" or direction == "Bullish CHOCH":
+
+        for j in range(i-1, max(i-6, -1), -1):
+
+            if data["Close"].iloc[j] < data["Open"].iloc[j]:
+
+                data.iloc[
+                    j, data.columns.get_loc("OrderBlock")
+                ] = "Bullish OB"
+
+                break
+
+    elif direction == "Bearish BOS" or direction == "Bearish CHOCH":
+
+        for j in range(i-1, max(i-6, -1), -1):
+
+            if data["Close"].iloc[j] > data["Open"].iloc[j]:
+
+                data.iloc[
+                    j, data.columns.get_loc("OrderBlock")
+                ] = "Bearish OB"
+
+                break
+
+# =========================
+# MARKET DASHBOARD
+# =========================
 
 latest = data.iloc[-1]
 
-# MARKET OVERVIEW
-
 st.divider()
-st.header("📈 MARKET OVERVIEW")
+st.header("📊 MARKET ANALYSIS")
 
 c1, c2, c3 = st.columns(3)
 
 c1.metric("Current Price", f"{latest['Close']:.5f}")
-c2.metric("EMA 20", f"{latest['EMA20']:.5f}")
-c3.metric("EMA 50", f"{latest['EMA50']:.5f}")
-
-c1, c2, c3 = st.columns(3)
-
-c1.metric("EMA 200", f"{latest['EMA200']:.5f}")
 c2.metric("RSI", f"{latest['RSI']:.2f}")
-c3.metric("MACD", f"{latest['MACD']:.5f}")
+c3.metric("EMA 20", f"{latest['EMA20']:.5f}")
 
-
-# TREND DETECTION
-
-if (
-    latest["EMA20"] > latest["EMA50"]
-    and latest["EMA50"] > latest["EMA200"]
-):
-    trend = "BULLISH 🟢"
-
-elif (
-    latest["EMA20"] < latest["EMA50"]
-    and latest["EMA50"] < latest["EMA200"]
-):
-    trend = "BEARISH 🔴"
-
-else:
-    trend = "SIDEWAYS 🟡"
-
-
-st.subheader("Market Trend")
-st.info(trend)
-
-
-# SIGNAL ENGINE
-
-buy_conditions = (
-    latest["EMA20"] > latest["EMA50"]
-    and latest["Close"] > latest["EMA200"]
-    and latest["RSI"] > 50
-    and latest["MACD"] > latest["MACD_SIGNAL"]
-)
-
-sell_conditions = (
-    latest["EMA20"] < latest["EMA50"]
-    and latest["Close"] < latest["EMA200"]
-    and latest["RSI"] < 50
-    and latest["MACD"] < latest["MACD_SIGNAL"]
-)
-
-if buy_conditions:
-    signal = "BUY 🟢"
-
-elif sell_conditions:
-    signal = "SELL 🔴"
-
-else:
-    signal = "WAIT 🟡"
-
-
-# TECHNICAL ANALYSIS DASHBOARD
+# =========================
+# SMC CHART
+# =========================
 
 st.divider()
-st.header("🧠 TECHNICAL ANALYST AI")
-
-c1, c2 = st.columns(2)
-
-c1.metric("Technical Signal", signal)
-c2.metric("Market Trend", trend)
-
-st.subheader("Market Structure")
-
-if bool(latest["BULLISH_BOS"]):
-    st.success("Bullish BOS detected")
-
-elif bool(latest["BEARISH_BOS"]):
-    st.error("Bearish BOS detected")
-
-else:
-    st.info("No new BOS detected")
-
-if bool(latest["BULLISH_CHOCH"]):
-    st.success("Bullish CHOCH detected")
-
-elif bool(latest["BEARISH_CHOCH"]):
-    st.error("Bearish CHOCH detected")
-
-else:
-    st.info("No new CHOCH detected")
-
-
-# CHART
-
-st.divider()
-st.header("📉 TECHNICAL CHART")
+st.header("🧠 ADVANCED SMC CHART")
 
 fig = go.Figure()
 
@@ -258,22 +286,98 @@ fig.add_trace(
     )
 )
 
-for column, name in [
-    ("EMA20", "EMA 20"),
-    ("EMA50", "EMA 50"),
-    ("EMA200", "EMA 200")
-]:
+# EMA
+for col in ["EMA20", "EMA50", "EMA200"]:
 
     fig.add_trace(
         go.Scatter(
             x=data.index,
-            y=data[column],
-            name=name
+            y=data[col],
+            name=col
         )
     )
 
+# Swing High
+sh = data[data["SwingHigh"]]
+
+fig.add_trace(
+    go.Scatter(
+        x=sh.index,
+        y=sh["High"],
+        mode="markers",
+        name="Swing High",
+        marker=dict(symbol="triangle-down", size=9)
+    )
+)
+
+# Swing Low
+sl = data[data["SwingLow"]]
+
+fig.add_trace(
+    go.Scatter(
+        x=sl.index,
+        y=sl["Low"],
+        mode="markers",
+        name="Swing Low",
+        marker=dict(symbol="triangle-up", size=9)
+    )
+)
+
+# BOS
+bos = data[data["BOS"] != ""]
+
+for idx, row in bos.iterrows():
+
+    fig.add_annotation(
+        x=idx,
+        y=row["Close"],
+        text=row["BOS"],
+        showarrow=True,
+        arrowhead=2
+    )
+
+# CHOCH
+choch = data[data["CHOCH"] != ""]
+
+for idx, row in choch.iterrows():
+
+    fig.add_annotation(
+        x=idx,
+        y=row["Close"],
+        text=row["CHOCH"],
+        showarrow=True,
+        arrowhead=2
+    )
+
+# FVG ZONES
+for idx, row in data.iterrows():
+
+    if row["FVG"] == "Bullish FVG":
+
+        position = data.index.get_loc(idx)
+
+        if position >= 2:
+            fig.add_hrect(
+                y0=data["High"].iloc[position-2],
+                y1=row["Low"],
+                opacity=0.15,
+                line_width=0
+            )
+
+    elif row["FVG"] == "Bearish FVG":
+
+        position = data.index.get_loc(idx)
+
+        if position >= 2:
+            fig.add_hrect(
+                y0=row["High"],
+                y1=data["Low"].iloc[position-2],
+                opacity=0.15,
+                line_width=0
+            )
+
 fig.update_layout(
-    height=600,
+    height=700,
     xaxis_rangeslider_visible=False
 )
 
@@ -282,121 +386,17 @@ st.plotly_chart(
     use_container_width=True
 )
 
-
-# RSI CHART
-
-st.subheader("RSI Indicator")
-
-rsi_fig = go.Figure()
-
-rsi_fig.add_trace(
-    go.Scatter(
-        x=data.index,
-        y=data["RSI"],
-        name="RSI 14"
-    )
-)
-
-rsi_fig.add_hline(y=70)
-rsi_fig.add_hline(y=30)
-
-rsi_fig.update_layout(height=300)
-
-st.plotly_chart(
-    rsi_fig,
-    use_container_width=True
-)
-
-
-# TRADE PLANNER
+# =========================
+# SMC RESULTS
+# =========================
 
 st.divider()
-st.header("🎯 TRADE PLANNER")
+st.header("🎯 SMART MONEY ANALYSIS")
 
-direction = st.selectbox(
-    "Trade Direction",
-    ["BUY", "SELL"]
-)
+c1, c2 = st.columns(2)
 
-entry = st.number_input(
-    "Entry Price",
-    min_value=0.0,
-    value=0.0
-)
+with c1:
 
-sl = st.number_input(
-    "Stop Loss",
-    min_value=0.0,
-    value=0.0
-)
+    st.subheader("BOS")
 
-tp = st.number_input(
-    "Take Profit",
-    min_value=0.0,
-    value=0.0
-)
-
-balance = st.number_input(
-    "Account Balance ($)",
-    min_value=1.0,
-    value=100.0
-)
-
-risk = st.number_input(
-    "Risk Percentage",
-    min_value=0.1,
-    max_value=10.0,
-    value=1.0
-)
-
-risk_amount = balance * risk / 100
-
-st.metric("Risk Amount", f"${risk_amount:.2f}")
-
-if entry > 0 and sl > 0 and tp > 0:
-
-    valid = (
-        (direction == "BUY" and sl < entry < tp)
-        or
-        (direction == "SELL" and tp < entry < sl)
-    )
-
-    if valid:
-
-        rr = abs(tp - entry) / abs(entry - sl)
-
-        st.metric("Risk Reward Ratio", f"1:{rr:.2f}")
-
-    else:
-        st.error("Invalid Entry / SL / TP")
-
-
-# FINAL DECISION
-
-st.divider()
-st.header("📡 FINAL AI DECISION")
-
-st.info(
-    f"""
-    Pair: {pair}
-
-    Timeframe: {timeframe}
-
-    Trend: {trend}
-
-    Technical Signal: {signal}
-
-    RSI: {latest['RSI']:.2f}
-
-    MACD: {latest['MACD']:.5f}
-    """
-)
-
-st.warning(
-    "This is a rule-based technical analysis prototype, "
-    "not a fully connected AI system. "
-    "Signals are not guaranteed to be profitable. "
-    "No real trades are executed."
-)
-
-st.caption("DURJOY AI TRADING SYSTEM | Version 3.0")
+    if
