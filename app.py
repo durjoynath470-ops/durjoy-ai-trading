@@ -1,8 +1,14 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 import plotly.graph_objects as go
 
 from market_data import get_market_data
+
+
+# =========================
+# PAGE CONFIG
+# =========================
 
 st.set_page_config(
     page_title="DURJOY AI TRADING SYSTEM",
@@ -10,106 +16,175 @@ st.set_page_config(
     layout="wide"
 )
 
+
+# =========================
+# HEADER
+# =========================
+
 st.title("🚀 DURJOY AI TRADING SYSTEM")
-st.caption("ADVANCED SMART MONEY CONCEPTS ENGINE V4.0")
+
+st.caption(
+    "Advanced Forex Technical Analysis & SMC Dashboard"
+)
+
+st.divider()
+
 
 # =========================
-# MARKET SELECTION
+# SIDEBAR
 # =========================
 
-pairs = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]
+st.sidebar.title("⚙️ Trading Settings")
 
-c1, c2 = st.columns(2)
+pairs = {
+    "EURUSD": "EURUSD",
+    "GBPUSD": "GBPUSD",
+    "USDJPY": "USDJPY",
+    "XAUUSD": "XAUUSD"
+}
 
-with c1:
-    pair = st.selectbox("Forex Pair", pairs)
+pair = st.sidebar.selectbox(
+    "Select Trading Pair",
+    list(pairs.keys())
+)
 
-with c2:
-    timeframe = st.selectbox(
-        "Timeframe",
-        ["15m", "30m", "1h", "1d"]
-    )
+timeframe = st.sidebar.selectbox(
+    "Select Timeframe",
+    ["15m", "30m", "1h", "1d"]
+)
 
-@st.cache_data(ttl=60)
-def load_data(pair, timeframe):
-    return get_market_data(pair, timeframe)
+capital = st.sidebar.number_input(
+    "Account Balance ($)",
+    min_value=10.0,
+    value=100.0
+)
 
-if st.button("🔄 Refresh Market Data"):
-    st.cache_data.clear()
+risk_percent = st.sidebar.slider(
+    "Risk Per Trade (%)",
+    0.1,
+    3.0,
+    1.0
+)
+
+rr_ratio = st.sidebar.selectbox(
+    "Risk Reward Ratio",
+    [2, 3, 4, 5],
+    index=1
+)
+
+
+# =========================
+# MARKET DATA
+# =========================
+
+st.subheader("📊 Market Overview")
 
 try:
-    data = load_data(pair, timeframe)
+
+    data = get_market_data(pair, timeframe)
 
     if data is None or data.empty:
-        st.error("Market data unavailable")
+
+        st.error("Market data is not available.")
+
+        st.stop()
+
+    data = data.copy()
+
+    required = ["Open", "High", "Low", "Close"]
+
+    for col in required:
+
+        if col not in data.columns:
+
+            st.error(f"Missing market data column: {col}")
+
+            st.stop()
+
+    data = data.dropna(subset=required)
+
+    if len(data) < 50:
+
+        st.warning("Not enough market data for analysis.")
+
         st.stop()
 
 except Exception as e:
-    st.error(f"Data Error: {e}")
+
+    st.error(f"Market Data Error: {e}")
+
     st.stop()
 
-data = data.copy()
 
 # =========================
 # INDICATORS
 # =========================
 
-data["EMA20"] = data["Close"].ewm(span=20).mean()
-data["EMA50"] = data["Close"].ewm(span=50).mean()
-data["EMA200"] = data["Close"].ewm(span=200).mean()
+data["EMA20"] = data["Close"].ewm(
+    span=20,
+    adjust=False
+).mean()
+
+data["EMA50"] = data["Close"].ewm(
+    span=50,
+    adjust=False
+).mean()
+
+data["EMA200"] = data["Close"].ewm(
+    span=200,
+    adjust=False
+).mean()
+
+
+# RSI
 
 delta = data["Close"].diff()
 
 gain = delta.clip(lower=0)
+
 loss = -delta.clip(upper=0)
 
 avg_gain = gain.ewm(
     alpha=1/14,
-    min_periods=14,
     adjust=False
 ).mean()
 
 avg_loss = loss.ewm(
     alpha=1/14,
-    min_periods=14,
     adjust=False
 ).mean()
 
-rs = avg_gain / avg_loss.replace(0, float("nan"))
+rs = avg_gain / avg_loss.replace(0, np.nan)
 
 data["RSI"] = 100 - (100 / (1 + rs))
 
+
+# MACD
+
+ema12 = data["Close"].ewm(
+    span=12,
+    adjust=False
+).mean()
+
+ema26 = data["Close"].ewm(
+    span=26,
+    adjust=False
+).mean()
+
+data["MACD"] = ema12 - ema26
+
+data["Signal"] = data["MACD"].ewm(
+    span=9,
+    adjust=False
+).mean()
+
+
 # =========================
-# SWING DETECTION
+# MARKET STRUCTURE
 # =========================
 
 data["SwingHigh"] = False
 data["SwingLow"] = False
-
-highs = data["High"].values
-lows = data["Low"].values
-
-for i in range(2, len(data) - 2):
-
-    if (
-        highs[i] > max(highs[i-2:i])
-        and highs[i] > max(highs[i+1:i+3])
-    ):
-        data.iloc[
-            i, data.columns.get_loc("SwingHigh")
-        ] = True
-
-    if (
-        lows[i] < min(lows[i-2:i])
-        and lows[i] < min(lows[i+1:i+3])
-    ):
-        data.iloc[
-            i, data.columns.get_loc("SwingLow")
-        ] = True
-
-# =========================
-# BOS AND CHOCH
-# =========================
 
 data["BOS"] = ""
 data["CHOCH"] = ""
@@ -117,51 +192,105 @@ data["CHOCH"] = ""
 last_high = None
 last_low = None
 
-trend = "UNKNOWN"
+trend = 0
+
+for i in range(2, len(data) - 2):
+
+    current_high = data["High"].iloc[i]
+
+    current_low = data["Low"].iloc[i]
+
+    previous_highs = data["High"].iloc[i-2:i]
+    next_highs = data["High"].iloc[i+1:i+3]
+
+    previous_lows = data["Low"].iloc[i-2:i]
+    next_lows = data["Low"].iloc[i+1:i+3]
+
+    is_swing_high = (
+        current_high > previous_highs.max()
+        and current_high > next_highs.max()
+    )
+
+    is_swing_low = (
+        current_low < previous_lows.min()
+        and current_low < next_lows.min()
+    )
+
+    if is_swing_high:
+
+        data.iloc[
+            i,
+            data.columns.get_loc("SwingHigh")
+        ] = True
+
+    if is_swing_low:
+
+        data.iloc[
+            i,
+            data.columns.get_loc("SwingLow")
+        ] = True
+
+
+# BOS / CHOCH
 
 for i in range(len(data)):
 
-    row = data.iloc[i]
+    if i >= 2:
 
-    if row["SwingHigh"]:
-        last_high = row["High"]
+        if data["SwingHigh"].iloc[i-2]:
 
-    if row["SwingLow"]:
-        last_low = row["Low"]
+            last_high = data["High"].iloc[i-2]
+
+        if data["SwingLow"].iloc[i-2]:
+
+            last_low = data["Low"].iloc[i-2]
+
+    close_price = data["Close"].iloc[i]
 
     if last_high is not None:
 
-        if row["Close"] > last_high:
+        if close_price > last_high:
 
-            if trend == "BEARISH":
+            if trend == -1:
+
                 data.iloc[
-                    i, data.columns.get_loc("CHOCH")
+                    i,
+                    data.columns.get_loc("CHOCH")
                 ] = "Bullish CHOCH"
 
             else:
+
                 data.iloc[
-                    i, data.columns.get_loc("BOS")
+                    i,
+                    data.columns.get_loc("BOS")
                 ] = "Bullish BOS"
 
-            trend = "BULLISH"
+            trend = 1
+
             last_high = None
 
     if last_low is not None:
 
-        if row["Close"] < last_low:
+        if close_price < last_low:
 
-            if trend == "BULLISH":
+            if trend == 1:
+
                 data.iloc[
-                    i, data.columns.get_loc("CHOCH")
+                    i,
+                    data.columns.get_loc("CHOCH")
                 ] = "Bearish CHOCH"
 
             else:
+
                 data.iloc[
-                    i, data.columns.get_loc("BOS")
+                    i,
+                    data.columns.get_loc("BOS")
                 ] = "Bearish BOS"
 
-            trend = "BEARISH"
+            trend = -1
+
             last_low = None
+
 
 # =========================
 # LIQUIDITY SWEEP
@@ -172,25 +301,35 @@ data["Liquidity"] = ""
 for i in range(1, len(data)):
 
     previous_high = data["High"].iloc[i-1]
+
     previous_low = data["Low"].iloc[i-1]
 
-    row = data.iloc[i]
+    current_high = data["High"].iloc[i]
+
+    current_low = data["Low"].iloc[i]
+
+    current_close = data["Close"].iloc[i]
 
     if (
-        row["High"] > previous_high
-        and row["Close"] < previous_high
+        current_high > previous_high
+        and current_close < previous_high
     ):
+
         data.iloc[
-            i, data.columns.get_loc("Liquidity")
-        ] = "Buy-side Sweep"
+            i,
+            data.columns.get_loc("Liquidity")
+        ] = "Buy Side Sweep"
 
     elif (
-        row["Low"] < previous_low
-        and row["Close"] > previous_low
+        current_low < previous_low
+        and current_close > previous_low
     ):
+
         data.iloc[
-            i, data.columns.get_loc("Liquidity")
-        ] = "Sell-side Sweep"
+            i,
+            data.columns.get_loc("Liquidity")
+        ] = "Sell Side Sweep"
+
 
 # =========================
 # FAIR VALUE GAP
@@ -198,21 +337,53 @@ for i in range(1, len(data)):
 
 data["FVG"] = ""
 
+data["FVG_Low"] = np.nan
+data["FVG_High"] = np.nan
+
 for i in range(2, len(data)):
 
-    # Bullish FVG
-    if data["Low"].iloc[i] > data["High"].iloc[i-2]:
+    high_two = data["High"].iloc[i-2]
+
+    low_two = data["Low"].iloc[i-2]
+
+    current_high = data["High"].iloc[i]
+
+    current_low = data["Low"].iloc[i]
+
+    if current_low > high_two:
 
         data.iloc[
-            i, data.columns.get_loc("FVG")
+            i,
+            data.columns.get_loc("FVG")
         ] = "Bullish FVG"
 
-    # Bearish FVG
-    elif data["High"].iloc[i] < data["Low"].iloc[i-2]:
+        data.iloc[
+            i,
+            data.columns.get_loc("FVG_Low")
+        ] = high_two
 
         data.iloc[
-            i, data.columns.get_loc("FVG")
+            i,
+            data.columns.get_loc("FVG_High")
+        ] = current_low
+
+    elif current_high < low_two:
+
+        data.iloc[
+            i,
+            data.columns.get_loc("FVG")
         ] = "Bearish FVG"
+
+        data.iloc[
+            i,
+            data.columns.get_loc("FVG_Low")
+        ] = current_high
+
+        data.iloc[
+            i,
+            data.columns.get_loc("FVG_High")
+        ] = low_two
+
 
 # =========================
 # ORDER BLOCK
@@ -220,58 +391,234 @@ for i in range(2, len(data)):
 
 data["OrderBlock"] = ""
 
-for i in range(2, len(data)):
+data["OB_Low"] = np.nan
+data["OB_High"] = np.nan
+
+for i in range(5, len(data)):
 
     bos = data["BOS"].iloc[i]
+
     choch = data["CHOCH"].iloc[i]
 
-    direction = bos or choch
+    signal = bos if bos else choch
 
-    if direction == "Bullish BOS" or direction == "Bullish CHOCH":
+    if signal == "Bullish BOS" or signal == "Bullish CHOCH":
 
         for j in range(i-1, max(i-6, -1), -1):
 
             if data["Close"].iloc[j] < data["Open"].iloc[j]:
 
                 data.iloc[
-                    j, data.columns.get_loc("OrderBlock")
+                    j,
+                    data.columns.get_loc("OrderBlock")
                 ] = "Bullish OB"
+
+                data.iloc[
+                    j,
+                    data.columns.get_loc("OB_Low")
+                ] = data["Low"].iloc[j]
+
+                data.iloc[
+                    j,
+                    data.columns.get_loc("OB_High")
+                ] = data["High"].iloc[j]
 
                 break
 
-    elif direction == "Bearish BOS" or direction == "Bearish CHOCH":
+    elif signal == "Bearish BOS" or signal == "Bearish CHOCH":
 
         for j in range(i-1, max(i-6, -1), -1):
 
             if data["Close"].iloc[j] > data["Open"].iloc[j]:
 
                 data.iloc[
-                    j, data.columns.get_loc("OrderBlock")
+                    j,
+                    data.columns.get_loc("OrderBlock")
                 ] = "Bearish OB"
 
+                data.iloc[
+                    j,
+                    data.columns.get_loc("OB_Low")
+                ] = data["Low"].iloc[j]
+
+                data.iloc[
+                    j,
+                    data.columns.get_loc("OB_High")
+                ] = data["High"].iloc[j]
+
                 break
+
+
+# =========================
+# MARKET DIRECTION
+# =========================
+
+latest = data.iloc[-1]
+
+price = float(latest["Close"])
+
+ema20 = float(latest["EMA20"])
+
+ema50 = float(latest["EMA50"])
+
+ema200 = float(latest["EMA200"])
+
+rsi = float(latest["RSI"]) if pd.notna(latest["RSI"]) else 50
+
+macd = float(latest["MACD"])
+
+macd_signal = float(latest["Signal"])
+
+
+if ema20 > ema50 > ema200:
+
+    market_trend = "BULLISH"
+
+elif ema20 < ema50 < ema200:
+
+    market_trend = "BEARISH"
+
+else:
+
+    market_trend = "SIDEWAYS"
+
+
+# =========================
+# TRADE SIGNAL
+# =========================
+
+buy_score = 0
+sell_score = 0
+
+if ema20 > ema50:
+    buy_score += 1
+
+if ema20 < ema50:
+    sell_score += 1
+
+if price > ema200:
+    buy_score += 1
+
+if price < ema200:
+    sell_score += 1
+
+if rsi > 50:
+    buy_score += 1
+
+if rsi < 50:
+    sell_score += 1
+
+if macd > macd_signal:
+    buy_score += 1
+
+if macd < macd_signal:
+    sell_score += 1
+
+if latest["BOS"] == "Bullish BOS":
+    buy_score += 2
+
+if latest["BOS"] == "Bearish BOS":
+    sell_score += 2
+
+if latest["CHOCH"] == "Bullish CHOCH":
+    buy_score += 2
+
+if latest["CHOCH"] == "Bearish CHOCH":
+    sell_score += 2
+
+
+if buy_score >= 4 and buy_score > sell_score:
+
+    trade_signal = "BUY"
+
+elif sell_score >= 4 and sell_score > buy_score:
+
+    trade_signal = "SELL"
+
+else:
+
+    trade_signal = "WAIT"
+
+
+# =========================
+# ENTRY / SL / TP
+# =========================
+
+recent_high = float(data["High"].tail(10).max())
+
+recent_low = float(data["Low"].tail(10).min())
+
+if trade_signal == "BUY":
+
+    entry = price
+
+    sl = recent_low
+
+    if sl >= entry:
+        sl = entry - (data["ATR"].iloc[-1] if "ATR" in data.columns else entry * 0.005)
+
+    risk_distance = entry - sl
+
+    tp = entry + risk_distance * rr_ratio
+
+elif trade_signal == "SELL":
+
+    entry = price
+
+    sl = recent_high
+
+    if sl <= entry:
+        sl = entry + entry * 0.005
+
+    risk_distance = sl - entry
+
+    tp = entry - risk_distance * rr_ratio
+
+else:
+
+    entry = price
+    sl = np.nan
+    tp = np.nan
+    risk_distance = np.nan
+
+
+risk_amount = capital * risk_percent / 100
+
 
 # =========================
 # MARKET DASHBOARD
 # =========================
 
-latest = data.iloc[-1]
+c1, c2, c3, c4 = st.columns(4)
+
+c1.metric(
+    "Current Price",
+    f"{price:.5f}"
+)
+
+c2.metric(
+    "Market Trend",
+    market_trend
+)
+
+c3.metric(
+    "RSI",
+    f"{rsi:.2f}"
+)
+
+c4.metric(
+    "Trading Signal",
+    trade_signal
+)
 
 st.divider()
-st.header("📊 MARKET ANALYSIS")
 
-c1, c2, c3 = st.columns(3)
-
-c1.metric("Current Price", f"{latest['Close']:.5f}")
-c2.metric("RSI", f"{latest['RSI']:.2f}")
-c3.metric("EMA 20", f"{latest['EMA20']:.5f}")
 
 # =========================
-# SMC CHART
+# CHART
 # =========================
 
-st.divider()
-st.header("🧠 ADVANCED SMC CHART")
+st.subheader("📈 Advanced Market Chart")
 
 fig = go.Figure()
 
@@ -286,117 +633,8 @@ fig.add_trace(
     )
 )
 
-# EMA
-for col in ["EMA20", "EMA50", "EMA200"]:
-
-    fig.add_trace(
-        go.Scatter(
-            x=data.index,
-            y=data[col],
-            name=col
-        )
-    )
-
-# Swing High
-sh = data[data["SwingHigh"]]
-
 fig.add_trace(
     go.Scatter(
-        x=sh.index,
-        y=sh["High"],
-        mode="markers",
-        name="Swing High",
-        marker=dict(symbol="triangle-down", size=9)
-    )
-)
-
-# Swing Low
-sl = data[data["SwingLow"]]
-
-fig.add_trace(
-    go.Scatter(
-        x=sl.index,
-        y=sl["Low"],
-        mode="markers",
-        name="Swing Low",
-        marker=dict(symbol="triangle-up", size=9)
-    )
-)
-
-# BOS
-bos = data[data["BOS"] != ""]
-
-for idx, row in bos.iterrows():
-
-    fig.add_annotation(
-        x=idx,
-        y=row["Close"],
-        text=row["BOS"],
-        showarrow=True,
-        arrowhead=2
-    )
-
-# CHOCH
-choch = data[data["CHOCH"] != ""]
-
-for idx, row in choch.iterrows():
-
-    fig.add_annotation(
-        x=idx,
-        y=row["Close"],
-        text=row["CHOCH"],
-        showarrow=True,
-        arrowhead=2
-    )
-
-# FVG ZONES
-for idx, row in data.iterrows():
-
-    if row["FVG"] == "Bullish FVG":
-
-        position = data.index.get_loc(idx)
-
-        if position >= 2:
-            fig.add_hrect(
-                y0=data["High"].iloc[position-2],
-                y1=row["Low"],
-                opacity=0.15,
-                line_width=0
-            )
-
-    elif row["FVG"] == "Bearish FVG":
-
-        position = data.index.get_loc(idx)
-
-        if position >= 2:
-            fig.add_hrect(
-                y0=row["High"],
-                y1=data["Low"].iloc[position-2],
-                opacity=0.15,
-                line_width=0
-            )
-
-fig.update_layout(
-    height=700,
-    xaxis_rangeslider_visible=False
-)
-
-st.plotly_chart(
-    fig,
-    use_container_width=True
-)
-
-# =========================
-# SMC RESULTS
-# =========================
-
-st.divider()
-st.header("🎯 SMART MONEY ANALYSIS")
-
-c1, c2 = st.columns(2)
-
-with c1:
-
-    st.subheader("BOS")
-
-    if
+        x=data.index,
+        y=data["EMA20"],
+       
